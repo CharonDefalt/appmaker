@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>Photo Editor</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: sans-serif; background: #121212; color: #eee; }
+  header { padding: 12px; background: #3F51B5; text-align: center; font-weight: bold; }
+  .bar { display: flex; flex-wrap: wrap; gap: 8px; padding: 10px; justify-content: center; }
+  button, label.btn {
+    background: #2b2b2b; color: #fff; border: 1px solid #444; border-radius: 10px;
+    padding: 10px 14px; font-size: 15px;
+  }
+  button:active, label.btn:active { background: #3F51B5; }
+  input[type=file] { display: none; }
+  #stage { display: flex; justify-content: center; padding: 8px; }
+  canvas { max-width: 100%; max-height: 55vh; background: #000; border-radius: 8px; }
+  .sliders { padding: 6px 16px; }
+  .row { display: flex; align-items: center; gap: 10px; margin: 8px 0; }
+  .row span { width: 80px; font-size: 14px; }
+  .row input { flex: 1; }
+  #empty { text-align: center; color: #888; padding: 40px 10px; }
+</style>
+</head>
+<body>
+<header>ویرایشگر عکس</header>
+
+<div class="bar">
+  <label class="btn">📷 دوربین
+    <input id="cam" type="file" accept="image/*" capture="environment">
+  </label>
+  <label class="btn">🖼️ گالری / فایل
+    <input id="gal" type="file" accept="image/*">
+  </label>
+</div>
+
+<div id="empty">یک عکس از دوربین یا گالری انتخاب کن</div>
+<div id="stage"><canvas id="cv" hidden></canvas></div>
+
+<div class="sliders" id="controls" hidden>
+  <div class="row"><span>روشنایی</span><input id="brightness" type="range" min="0" max="200" value="100"></div>
+  <div class="row"><span>کنتراست</span><input id="contrast" type="range" min="0" max="200" value="100"></div>
+  <div class="row"><span>اشباع رنگ</span><input id="saturate" type="range" min="0" max="200" value="100"></div>
+  <div class="row"><span>تاری</span><input id="blur" type="range" min="0" max="10" value="0"></div>
+</div>
+
+<div class="bar" id="actions" hidden>
+  <button id="gray">سیاه‌سفید</button>
+  <button id="sepia">قدیمی</button>
+  <button id="invert">نگاتیو</button>
+  <button id="rot">↻ چرخش</button>
+  <button id="flip">⇋ آینه</button>
+  <button id="crop">✂ برش مربع</button>
+  <button id="text">✎ متن</button>
+  <button id="reset">بازگشت</button>
+  <button id="save">💾 ذخیره</button>
+</div>
+
+<script>
+const cv = document.getElementById('cv');
+const ctx = cv.getContext('2d');
+let original = null;   // pristine image
+let base = null;       // image after geometric edits (rotate/flip/crop/text)
+let preset = 'none';
+
+const $ = id => document.getElementById(id);
+const sliders = ['brightness', 'contrast', 'saturate', 'blur'];
+
+function load(file) {
+  if (!file) return;
+  const img = new Image();
+  img.onload = () => {
+    // Limit size so phones don't run out of memory
+    const max = 2000;
+    const s = Math.min(1, max / Math.max(img.width, img.height));
+    const c = document.createElement('canvas');
+    c.width = Math.round(img.width * s);
+    c.height = Math.round(img.height * s);
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    original = c;
+    resetAll();
+    $('empty').hidden = true;
+    cv.hidden = false;
+    $('controls').hidden = false;
+    $('actions').hidden = false;
+  };
+  img.src = URL.createObjectURL(file);
+}
+
+$('cam').onchange = e => load(e.target.files[0]);
+$('gal').onchange = e => load(e.target.files[0]);
+
+function copyCanvas(src) {
+  const c = document.createElement('canvas');
+  c.width = src.width; c.height = src.height;
+  c.getContext('2d').drawImage(src, 0, 0);
+  return c;
+}
+
+function filterString() {
+  let f = `brightness(${$('brightness').value}%) contrast(${$('contrast').value}%) ` +
+          `saturate(${$('saturate').value}%) blur(${$('blur').value}px)`;
+  if (preset === 'gray') f += ' grayscale(100%)';
+  if (preset === 'sepia') f += ' sepia(90%)';
+  if (preset === 'invert') f += ' invert(100%)';
+  return f;
+}
+
+function render() {
+  if (!base) return;
+  cv.width = base.width; cv.height = base.height;
+  ctx.filter = filterString();
+  ctx.drawImage(base, 0, 0);
+  ctx.filter = 'none';
+}
+
+sliders.forEach(id => $(id).oninput = render);
+
+function setPreset(p) { preset = (preset === p) ? 'none' : p; render(); }
+$('gray').onclick = () => setPreset('gray');
+$('sepia').onclick = () => setPreset('sepia');
+$('invert').onclick = () => setPreset('invert');
+
+$('rot').onclick = () => {
+  const c = document.createElement('canvas');
+  c.width = base.height; c.height = base.width;
+  const x = c.getContext('2d');
+  x.translate(c.width / 2, c.height / 2);
+  x.rotate(Math.PI / 2);
+  x.drawImage(base, -base.width / 2, -base.height / 2);
+  base = c; render();
+};
+
+$('flip').onclick = () => {
+  const c = document.createElement('canvas');
+  c.width = base.width; c.height = base.height;
+  const x = c.getContext('2d');
+  x.translate(c.width, 0); x.scale(-1, 1);
+  x.drawImage(base, 0, 0);
+  base = c; render();
+};
+
+$('crop').onclick = () => {
+  const s = Math.min(base.width, base.height);
+  const c = document.createElement('canvas');
+  c.width = s; c.height = s;
+  c.getContext('2d').drawImage(base, (base.width - s) / 2, (base.height - s) / 2, s, s, 0, 0, s, s);
+  base = c; render();
+};
+
+$('text').onclick = () => {
+  const t = prompt('متن:');
+  if (!t) return;
+  const c = copyCanvas(base);
+  const x = c.getContext('2d');
+  const size = Math.round(c.width / 12);
+  x.font = `bold ${size}px sans-serif`;
+  x.textAlign = 'center';
+  x.lineWidth = size / 8;
+  x.strokeStyle = '#000';
+  x.fillStyle = '#fff';
+  x.strokeText(t, c.width / 2, c.height - size);
+  x.fillText(t, c.width / 2, c.height - size);
+  base = c; render();
+};
+
+function resetAll() {
+  base = copyCanvas(original);
+  preset = 'none';
+  $('brightness').value = 100; $('contrast').value = 100;
+  $('saturate').value = 100; $('blur').value = 0;
+  render();
+}
+$('reset').onclick = resetAll;
+
+$('save').onclick = () => {
+  const data = cv.toDataURL('image/png');
+  if (window.AndroidBridge) {
+    AndroidBridge.saveImage(data);
+  } else {
+    const a = document.createElement('a');
+    a.href = data; a.download = 'edited.png'; a.click();
+  }
+};
+</script>
+</body>
+</html>
